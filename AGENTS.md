@@ -79,7 +79,58 @@ It exposes two entry points:
 - Concrete extractors: `DocxExtractor`/`XlsxExtractor`/`PptxExtractor` (extend
   `AbstractOoxmlExtractor`), `OdtExtractor`/`OdsExtractor`/`OdpExtractor` (extend
   `AbstractOdfExtractor`), `PdfExtractor`, `TextExtractor` (txt/csv/md/log/...),
-  `ImageExtractor` (EXIF/IPTC metadata of jpg/tiff — metadata only, not OCR).
+  `ImageExtractor` (EXIF/IPTC metadata of jpg/tiff — metadata only, not OCR),
+  `DocExtractor` (Word 97-2003 `.doc`), `XlsExtractor` (Excel 97-2003 `.xls`)
+  and `PptExtractor` (PowerPoint 97-2003 `.ppt`), which extend
+  `AbstractCompoundFileExtractor`.
+- `Extractor/CompoundFile.php` — reads the compound file container of the
+  Office 97-2003 binary formats. The constructor parses the sector allocation
+  table, the directory of the root storage and the mini stream through
+  `fseek()`/`fread()`; it never loads the whole file. `openStream($name)` and
+  `readStream($stream, $offset, $length)` give random access to a stream;
+  sectors that follow each other in the file are read with one `fread()`.
+  `getProperties()` returns the text and date properties of the
+  `\x05SummaryInformation` stream by property identifier. Streams in
+  sub-storages are not reachable.
+- `Extractor/AbstractCompoundFileExtractor.php` — shared base of the binary
+  Office extractors. `extract()` opens the `CompoundFile` (the total-failure
+  gate), then collects the chunks of the abstract `extractText()` up to
+  `MAX_TEXT_SIZE` and maps the summary properties to the canonical keys through
+  `META_MAP`, as independent halves.
+- `Extractor/DocExtractor.php` — reads the Word format. Its text is a
+  sequence of stories (main text, footnotes, endnotes, headers and footers,
+  text boxes); `STORIES` lists the extracted ones, comments are left out.
+  `loadPieces()` reads the piece table (CLX) of the `0Table`/`1Table` stream,
+  `readStory()` yields the text of one story in UTF-8 chunks. Encrypted,
+  damaged and Word 6/95 documents throw an `ExtractionException`. The summary
+  stream of an encrypted document is readable, so such a file gives a partial
+  result (`textError` set, metadata salvaged).
+- `Extractor/XlsExtractor.php` — reads the Excel format (BIFF8), a flat list
+  of records in the `Workbook` stream. `loadWorkbook()` reads the sheet names
+  and positions and builds an index of the shared string table: 6 packed bytes
+  per string (stream position and bytes left in its record), so the strings
+  themselves stay in the file. `readSheet()` walks the cell records of one
+  sheet in file order and resolves string cells through `getString()`. A
+  string can continue in a `CONTINUE` record, where the characters start with
+  a new flag byte for their size; `readString()` handles this. Numbers and
+  dates are emitted as the stored values, like `XlsxExtractor` does; cell
+  formats are not read. Blank cells give no tab, error cells give no text.
+  Charts nested in a sheet are skipped by counting `BOF`/`EOF` records. Reads
+  go through a 64 KB buffer; a second buffer keeps string lookups from
+  discarding the sheet buffer, and `getString()` caches up to 1 MB of decoded
+  strings (without the cache a 4.7 MB workbook took 4 times as long). Encrypted workbooks and Excel 5/95 files (`Book`
+  stream) throw an `ExtractionException`; the summary stream of an encrypted
+  workbook is readable. Text boxes, comments and page headers are not read.
+- `Extractor/PptExtractor.php` — reads the PowerPoint format. PowerPoint
+  appends changed records on save, so `loadSlides()` follows the chain of save
+  records (`Current User` stream → `UserEditAtom` → persist directory) to find
+  the current version of each slide. The slide order comes from the slide list
+  in the document container. `readTexts()` yields the text records of a slide
+  or of a notes page; a text box can refer to a text stored in the slide list.
+  Master slides are not read. Encrypted presentations, PowerPoint 95 files and
+  dual PowerPoint 95/97 files (the 97 part is in the `PP97_DUALSTORAGE`
+  sub-storage) throw an `ExtractionException`. The output uses the same
+  `=== Slide N ===` / `--- Notes ---` layout as `PptxExtractor`.
 - `Exception/ExtractionException.php` and `Exception/UnsupportedFormatException.php`
   (the latter extends the former). The helper and factory **throw**; the CLI does
   not catch, relying on `splitbrain\phpcli\CLI` to print the message and exit non-zero.
@@ -168,7 +219,6 @@ the PDF won't parse, the file can't be read). The gate throws an
 - Text encoding defers to core's `dokuwiki\Utf8\Clean` / `dokuwiki\Utf8\Conversion`;
   JPEG metadata uses core's `JpegMeta`; TIFF metadata uses the `exif` extension.
 
-Legacy binary Office formats (`.doc`/`.xls`/`.ppt`) are intentionally unsupported.
 
 ## Automated Testing
 
@@ -214,9 +264,18 @@ release tarballs — only the git repo holds them.
   committed file keeps a `tika-` filename prefix to mark its origin.
 * **What the samples cover** — `tika-sample.docx` (titles, headings, nested
   tables, hyperlinks, custom style, header/footer); `tika-various.docx` (lists,
-  footnotes, Japanese + four-byte Gothic = multibyte UTF-8); `tika-sample.xlsx`
-  (three named sheets, tab-separated cells); `tika-sample.pptx` (three ordered
-  slides); `tika-various.pptx` (speaker notes); `tika-sample.odt` (one
+  footnotes, Japanese + four-byte Gothic = multibyte UTF-8); `tika-sample.doc`
+  and `tika-various.doc` (the same two documents in the `.doc` format; the
+  first stores its text with one byte per character, the second with two, and
+  the second has a text box); `tika-protected.doc` (encrypted with a
+  password: text fails, metadata is readable); `tika-sample.xlsx`
+  (three named sheets, tab-separated cells); `tika-sample.xls` (the same
+  workbook in the `.xls` format); `tika-protected.xls` (encrypted: text fails,
+  metadata is readable); `tika-sample.pptx` (three ordered
+  slides); `tika-various.pptx` (speaker notes); `tika-sample.ppt` (one slide,
+  one byte per character); `tika-various.ppt` (the `.ppt` version of
+  `tika-various.pptx`); `tika-protected.ppt` (encrypted, the summary stream is
+  encrypted too, so no metadata); `tika-sample.odt` (one
   paragraph); `tika-sample.ods` (numeric grid); `tika-sample.odp` (two slides);
   `tika-sample.pdf` (the Tika homepage, full prose); `tika-meta.jpg` (Photoshop
   IPTC caption/by-line/keywords + EXIF camera — IPTC is non-UTF-8, so only

@@ -21,8 +21,11 @@ class ExtractorFactory
      */
     protected const EXTRACTORS = [
         'docx' => DocxExtractor::class,
+        'doc' => DocExtractor::class,
         'xlsx' => XlsxExtractor::class,
+        'xls' => XlsExtractor::class,
         'pptx' => PptxExtractor::class,
+        'ppt' => PptExtractor::class,
         'odt' => OdtExtractor::class,
         'ods' => OdsExtractor::class,
         'odp' => OdpExtractor::class,

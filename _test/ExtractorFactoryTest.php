@@ -75,9 +75,6 @@ class ExtractorFactoryTest extends DokuWikiTest
         return [
             'unknown extension' => ['foo.unknownext'],
             'no extension' => ['/tmp/somefile'],
-            'legacy doc' => ['legacy.doc'],
-            'legacy xls' => ['legacy.xls'],
-            'legacy ppt' => ['legacy.ppt'],
             'png image' => ['foo.png'],
         ];
     }
@@ -126,8 +123,11 @@ class ExtractorFactoryTest extends DokuWikiTest
     {
         return [
             'docx' => ['tika-sample.docx', 'Sample Word Document Title'],
+            'doc' => ['tika-sample.doc', 'Sample Word Document Title'],
             'xlsx' => ['tika-sample.xlsx', 'Number'],
+            'xls' => ['tika-sample.xls', 'Number'],
             'pptx' => ['tika-sample.pptx', 'Rajiv'],
+            'ppt' => ['tika-sample.ppt', 'Sample Powerpoint Slide'],
             'pdf' => ['tika-sample.pdf', 'Apache Tika is a toolkit'],
             'odt' => ['tika-sample.odt', 'sample Open Office document'],
             'ods' => ['tika-sample.ods', 'example'],
